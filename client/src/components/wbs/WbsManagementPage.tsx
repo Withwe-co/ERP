@@ -19,10 +19,45 @@ import {WbsApi, taskApi, holidayApi, type Wbs} from '../../services/api'
 
 
 
+// 전체 테이블 테두리
+const TableFrame = styled.div`
+    border: 1px solid #e0e0e0;
+    background: #fff;
+`;
+
+// 실제 테이블 스크롤 영역
 const TableWrapper = styled.div`
-  overflow-x: auto;
-  border: 1px solid #e0e0e0;
-  background: #fff;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+        display: none;
+    }
+`;
+
+// 날짜 영역 전용 스크롤바
+const DateScrollbar = styled.div`
+    overflow-x: auto;
+    overflow-y: hidden;
+    min-height: 12px;
+
+    &::-webkit-scrollbar {
+        height: 12px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: #f1f5f9;
+        border-radius: 6px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        background: #94a3b8;
+        border-radius: 6px;
+    }
+
+    &::-webkit-scrollbar-thumb:hover {
+        background: #64748b;
+    }
 `;
 
 const StyledTable = styled.table`
@@ -125,6 +160,12 @@ const WbsManagementPage: React.FC<WbsManagementPageProps> = ({
     // 차트 일정 보기 조절
     type GanttViewMode = 'day' | 'week' | 'month';
     const [ganttViewMode, setGanttViewMode] = useState<GanttViewMode>('day');
+
+    // 실제 테이블 스크롤
+    const tableWrapperRef = useRef<HTMLDivElement>(null);
+
+    // 날짜 영역 전용 스크롤바
+    const dateScrollbarRef = useRef<HTMLDivElement>(null);
 
     // wbs 생성 모달 오픈
     const openCreateModal = () => {
@@ -230,8 +271,25 @@ const WbsManagementPage: React.FC<WbsManagementPageProps> = ({
     };
     const cellWidth = cellWidthByMode[ganttViewMode];
 
-    const timelineStart = projectStartDate?.slice(0,10) ?? '';
-    const timelineEnd = projectDueDate?.slice(0,10)?? '';
+    // 고정 영역 전체 너비
+    const fixedWidth = Depth1 + Depth2 + Depth3;
+
+    // 고정 열 공통 스타일
+    const stickyCell = (left: number, background = '#fff'): React.CSSProperties => ({
+        position: 'sticky',
+        left,
+        zIndex: 3,
+        background,
+        textAlign: 'center',
+        boxShadow: 'inset -1px 0 #e0e0e0',
+    });
+
+    // 오늘 날짜
+    const today = new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Seoul'});
+
+    // 프로젝트 기간으로 타임라인 범위 설정
+    const timelineStart = projectStartDate?.slice(0, 10) ?? '';
+    const timelineEnd = projectDueDate?.slice(0, 10) ?? '';
 
     const timelineYears = Array.from(new Set([timelineStart, timelineEnd].filter(Boolean).map((date) => Number(date.slice(0, 4)))));
 
@@ -393,7 +451,54 @@ const WbsManagementPage: React.FC<WbsManagementPageProps> = ({
         return columns;
     })();
 
-    const tableWidth = Depth1 + Depth2 + Depth3 + timelineColumns.length * cellWidth;
+    // 날짜 영역 전체 너비
+    const dateWidth = timelineColumns.length * cellWidth;
+
+    // 전체 테이블 너비
+    const tableWidth = fixedWidth + dateWidth;
+
+    // 오늘 날짜가 포함된 열의 인덱스
+    const todayIndex = timelineColumns.findIndex(
+        (column) =>
+            today >= column.startDate &&
+            today <= column.endDate,
+    );
+
+    // 오늘 날짜가 프로젝트 기간에 없으면 마지막 열로 이동
+    const initialIndex = todayIndex >= 0 ? todayIndex : timelineColumns.length - 1;
+
+    // 최초 스크롤 거리
+    const initialOffset = Math.max(0, initialIndex) * cellWidth;
+
+    // 최초 표시 날짜를 맨 앞으로 이동시키기 위한 최소 너비
+    const minWidth = `calc(100% + ${initialOffset}px)`;
+
+    // 테이블과 하단 스크롤바 위치 동기화
+    const syncScroll = React.useCallback((left: number) => {
+        const elements = [
+            tableWrapperRef.current,
+            dateScrollbarRef.current,
+        ];
+
+        elements.forEach((element) => {
+            if (element && element.scrollLeft !== left) {
+                element.scrollLeft = left;
+            }
+        });
+    }, []);
+
+    // 스크롤 이벤트
+    const handleScroll = (
+        event: React.UIEvent<HTMLDivElement>,
+    ) => {
+        syncScroll(event.currentTarget.scrollLeft);
+    };
+
+    // 최초 진입 및 일/주/월 변경 시 오늘 또는 프로젝트 종료일로 이동
+    React.useLayoutEffect(() => {
+        syncScroll(initialOffset);
+    }, [projectId, ganttViewMode, initialOffset, syncScroll]);
+
     const taskByWbsCode = taskList.reduce<Record<string, typeof taskList>>((result, task) => {
         (result[task.wbs_code] ??= []).push(task);
 
@@ -467,216 +572,231 @@ const WbsManagementPage: React.FC<WbsManagementPageProps> = ({
                 </ActionButtons>
             </FilterContainer>
             <Card>
-                <TableWrapper>
-                    <StyledTable style={{ width: `${tableWidth}px` }}>
-                        <colgroup>
-                            <col style={{ width: `${Depth1}px` }} />
-                            <col style={{ width: `${Depth2}px` }} />
-                            <col style={{ width: `${Depth3}px` }} />
-                            {timelineColumns.map((column) => (
-                                <col key={column.key} style={{ width: `${cellWidth}px` }} />
-                            ))}
-                        </colgroup>
+                <TableFrame>
+                    <TableWrapper
+                        ref={tableWrapperRef}
+                        onScroll={handleScroll}
+                    >
+                        <div style={{width: tableWidth, minWidth,}}>
+                            <StyledTable style={{ width: `${tableWidth}px` }}>
+                                <colgroup>
+                                    <col style={{ width: `${Depth1}px` }} />
+                                    <col style={{ width: `${Depth2}px` }} />
+                                    <col style={{ width: `${Depth3}px` }} />
+                                    {timelineColumns.map((column) => (
+                                        <col key={column.key} style={{ width: `${cellWidth}px` }} />
+                                    ))}
+                                </colgroup>
 
-                        <thead>
-                            <tr>
-                            <th style={{textAlign: 'center'}}>구분</th>
-                            <th style={{textAlign: 'center'}}>분류</th>
-                            <th style={{textAlign: 'center'}}>작업</th>
-                            {timelineColumns.map((column) => {
-                                const dateStyle = ganttViewMode === 'day'? getDayColumnStyle(column.startDate, holidayDateSet): { color: 'inherit', background: '#f5f5f5' };
+                                <thead>
+                                    <tr>
+                                    <th style={stickyCell(0, '#f5f5f5')}>구분</th>
+                                    <th style={stickyCell(Depth1, '#f5f5f5')}>분류</th>
+                                    <th style={stickyCell(Depth1 + Depth2, '#f5f5f5')}>작업</th>
+                                    {timelineColumns.map((column) => {
+                                        const dateStyle = ganttViewMode === 'day'? getDayColumnStyle(column.startDate, holidayDateSet): { color: 'inherit', background: '#f5f5f5' };
 
-                                return (
-                                    <th
-                                        key={column.key}
-                                        style={{
-                                            textAlign: 'center',
-                                            color: dateStyle.color,
-                                            background: dateStyle.background,
-                                        }}
-                                    >
-                                        {column.label}
-                                    </th>
-                                );
-                            })}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {tableRows.map(({ parent, child,linkedTask, showParent, showChild,}) => {
-                                const chartStartDate = linkedTask?.planned_start_date;
-                                const chartEndDate = linkedTask?.planned_end_date;
-                                const hasTaskSchedule = Boolean(chartStartDate && chartEndDate);
-
-                                let ganttStartIndex = -1;
-                                let ganttColumnCount = 0;
-                                let showGanttBar = false;
-
-                                if (hasTaskSchedule) {
-                                    const startColumnIndex = timelineColumns.findIndex(
-                                        (column) =>
-                                            chartStartDate >= column.startDate &&
-                                            chartStartDate <= column.endDate,
-                                    );
-
-                                    const endColumnIndex = timelineColumns.findIndex(
-                                        (column) =>
-                                            chartEndDate >= column.startDate &&
-                                            chartEndDate <= column.endDate,
-                                    );
-
-                                    showGanttBar = startColumnIndex !== -1 && endColumnIndex !== -1;
-
-                                    if (showGanttBar) {
-                                        ganttStartIndex = Math.min(startColumnIndex, endColumnIndex);
-
-                                        const ganttEndIndex = Math.max(startColumnIndex, endColumnIndex);
-                                        ganttColumnCount = ganttEndIndex - ganttStartIndex + 1;
-                                    }
-                                }
-                                const today = new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Seoul',});
-                                const parentRowSpan = tableRows.filter((row) => row.parent.id === parent.id,).length;
-                                const childRowSpan = child? tableRows.filter((row) => row.child?.id === child.id).length: 0;
-
-                                // 지난 날짜 카운트
-                                const pastColumnCount = showGanttBar? timelineColumns.slice(ganttStartIndex, ganttStartIndex + ganttColumnCount).filter((column) => column.endDate < today).length: 0;
-                                const remainingColumnCount = ganttColumnCount - pastColumnCount;
-
-                                return (
-                                    <StyledRow key={`${child?.id ?? parent.id}-${linkedTask?.id ?? 'empty'}`}>
-                                        {showParent && (
-                                            <td
-                                                rowSpan={parentRowSpan}
-                                                onClick={() => openEditModal(parent)}
-                                                style={{
-                                                    cursor: 'pointer',
-                                                    fontWeight: '500',
-                                                    background: '#fafafa',
-                                                    textAlign: 'center',
-                                                    verticalAlign: 'middle',
-                                                }}
-                                            >
-                                                {parent.wbs_name}
-                                            </td>
-                                        )}
-
-                                        {child ? (
-                                            showChild &&(
-                                            <td
-                                                rowSpan={childRowSpan}
-                                                onClick={() => openEditModal(child)}
-                                                style={{
-                                                    cursor: 'pointer',
-                                                    textAlign: 'center',
-                                                    fontWeight: '500',
-                                                    paddingLeft: '12px',
-                                                    verticalAlign: 'middle',
-                                                }}
-                                            >
-                                                {child.wbs_name}
-                                            </td>
-                                            )
-                                        ) : (
-                                            <td
-                                                style={{
-                                                    textAlign: 'center',
-                                                    background: '#fff',
-                                                }}
-                                            />
-                                        )}
-
-                                        <td
-                                            onClick={() => {if (linkedTask) {setDetailTask(linkedTask);}}}
-                                            style={{
-                                                cursor: 'pointer',
-                                                textAlign: 'center',
-                                                fontWeight: '500',
-                                                paddingLeft: '12px',
-                                                textDecoration: linkedTask?.status === 'DONE' ? 'line-through' : 'none',
-                                                color: linkedTask?.status === 'DONE' ? '#9ca3af' : 'inherit',
-                                            }}
-                                        >
-                                           {linkedTask?.task_name ?? ''}
-                                        </td>
-                                        {timelineColumns.map((column, index) => {
-                                            const isTodayColumn = today >= column.startDate && today <= column.endDate;
-                                            const dateStyle =ganttViewMode === 'day'? getDayColumnStyle(column.startDate, holidayDateSet): { background: '#fff' };
-                                            
-                                            // 일정이 존재하는 오늘 날짜에도 배경을 동일하게 설정하기 위한 변수들
-                                            const todayIndex = timelineColumns.findIndex((item) => today >= item.startDate && today <= item.endDate);
-                                            const isTodayInMergedCell =todayIndex >= ganttStartIndex && todayIndex < ganttStartIndex + ganttColumnCount;
-                                            const todayOffsetInMergedCell = todayIndex - ganttStartIndex;
-                                            const todayLeft = todayOffsetInMergedCell * cellWidth;
-                                            const todayRight = (todayOffsetInMergedCell + 1) * cellWidth;
-
-                                            // 간트 바가 시작하는 날짜 칸: 필요한 날짜 칸 수만큼 가로 병합
-                                            if (showGanttBar && index === ganttStartIndex) {
-                                                return (
-                                                <td
-                                                    key={column.key}
-                                                    colSpan={ganttColumnCount}
-                                                    style={{
-                                                        position: 'relative',
-                                                        backgroundColor: '#fff',
-                                                        backgroundOrigin: 'border-box',
-                                                        backgroundClip: 'border-box',
-                                                        backgroundImage: isTodayInMergedCell ? `linear-gradient(to right,transparent ${todayLeft}px,#FFF3CD ${todayLeft}px,#FFF3CD ${todayRight}px,transparent ${todayRight}px)`: undefined,
-                                                    }}
-                                                >
-                                                {/* 이미 지난 일정 구간 */}
-                                                {pastColumnCount > 0 && (
-                                                <GanttBar
-                                                    color="#9CA3AF"
-                                                    onClick={() => {setDetailTask(linkedTask);}}
-                                                    style={{
-                                                        cursor: 'pointer',
-                                                        left: '2px',
-                                                        width: `${pastColumnCount * cellWidth -2}px`,
-                                                    }}
-                                                />
-                                                )}
-
-                                                {/* 오늘부터 남은 일정 구간 */}
-                                                {remainingColumnCount > 0 && (
-                                                <GanttBar
-                                                    color="#3B82F6"
-                                                    onClick={() => {setDetailTask(linkedTask);}}
-                                                    style={{
-                                                        cursor: 'pointer',
-                                                        left: `${pastColumnCount * cellWidth }px`,
-                                                        width: `${remainingColumnCount * cellWidth -2}px`,
-                                                    }}
-                                                />
-                                                )}
-                                                </td>
-                                                );
-                                            }
-
-                                            // 위에서 병합된 셀에 포함되므로 따로 출력하지 않음
-                                            if (
-                                                showGanttBar &&
-                                                index > ganttStartIndex &&
-                                                index < ganttStartIndex + ganttColumnCount
-                                            ) {
-                                                return null;
-                                            }
-
-                                            // 간트 기간 밖의 일반 날짜 셀
-                                            return (
-                                                <td
+                                        return (
+                                            <th
                                                 key={column.key}
                                                 style={{
-                                                    width: `${cellWidth}px`,
-                                                    background: isTodayColumn ? '#FFF3CD' : dateStyle.background,
+                                                    textAlign: 'center',
+                                                    color: dateStyle.color,
+                                                    background: dateStyle.background,
                                                 }}
-                                                />
+                                            >
+                                                {column.label}
+                                            </th>
+                                        );
+                                    })}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {tableRows.map(({ parent, child,linkedTask, showParent, showChild,}) => {
+                                        const chartStartDate = linkedTask?.planned_start_date;
+                                        const chartEndDate = linkedTask?.planned_end_date;
+                                        const hasTaskSchedule = Boolean(chartStartDate && chartEndDate);
+
+                                        let ganttStartIndex = -1;
+                                        let ganttColumnCount = 0;
+                                        let showGanttBar = false;
+
+                                        if (hasTaskSchedule) {
+                                            const startColumnIndex = timelineColumns.findIndex(
+                                                (column) =>
+                                                    chartStartDate >= column.startDate &&
+                                                    chartStartDate <= column.endDate,
                                             );
-                                        })}
-                                    </StyledRow>
-                                );
-                            })}
-                        </tbody>
-                    </StyledTable>
-                </TableWrapper>
+
+                                            const endColumnIndex = timelineColumns.findIndex(
+                                                (column) =>
+                                                    chartEndDate >= column.startDate &&
+                                                    chartEndDate <= column.endDate,
+                                            );
+
+                                            showGanttBar = startColumnIndex !== -1 && endColumnIndex !== -1;
+
+                                            if (showGanttBar) {
+                                                ganttStartIndex = Math.min(startColumnIndex, endColumnIndex);
+
+                                                const ganttEndIndex = Math.max(startColumnIndex, endColumnIndex);
+                                                ganttColumnCount = ganttEndIndex - ganttStartIndex + 1;
+                                            }
+                                        }
+                                        const parentRowSpan = tableRows.filter((row) => row.parent.id === parent.id,).length;
+                                        const childRowSpan = child? tableRows.filter((row) => row.child?.id === child.id).length: 0;
+
+                                        // 지난 날짜 카운트
+                                        const pastColumnCount = showGanttBar? timelineColumns.slice(ganttStartIndex, ganttStartIndex + ganttColumnCount).filter((column) => column.endDate < today).length: 0;
+                                        const remainingColumnCount = ganttColumnCount - pastColumnCount;
+
+                                        return (
+                                            <StyledRow key={`${child?.id ?? parent.id}-${linkedTask?.id ?? 'empty'}`}>
+                                                {showParent && (
+                                                    <td
+                                                        rowSpan={parentRowSpan}
+                                                        onClick={() => openEditModal(parent)}
+                                                        style={{
+                                                            ...stickyCell(0, '#fafafa'),
+                                                            cursor: 'pointer',
+                                                            fontWeight: '500',
+                                                            textAlign: 'center',
+                                                            verticalAlign: 'middle',
+                                                        }}
+                                                    >
+                                                        {parent.wbs_name}
+                                                    </td>
+                                                )}
+
+                                                {child ? (
+                                                    showChild &&(
+                                                    <td
+                                                        rowSpan={childRowSpan}
+                                                        onClick={() => openEditModal(child)}
+                                                        style={{
+                                                            ...stickyCell(Depth1),
+                                                            cursor: 'pointer',
+                                                            textAlign: 'center',
+                                                            fontWeight: '500',
+                                                            paddingLeft: '12px',
+                                                            verticalAlign: 'middle',
+                                                        }}
+                                                    >
+                                                        {child.wbs_name}
+                                                    </td>
+                                                    )
+                                                ) : (
+                                                    <td style={stickyCell(Depth1)} />
+                                                )}
+
+                                                <td
+                                                    onClick={() => {if (linkedTask) {setDetailTask(linkedTask);}}}
+                                                    style={{
+                                                        ...stickyCell(Depth1 + Depth2),
+                                                        cursor: 'pointer',
+                                                        textAlign: 'center',
+                                                        fontWeight: '500',
+                                                        paddingLeft: '12px',
+                                                        textDecoration: linkedTask?.status === 'DONE' ? 'line-through' : 'none',
+                                                        color: linkedTask?.status === 'DONE' ? '#9ca3af' : 'inherit',
+                                                    }}
+                                                >
+                                                {linkedTask?.task_name ?? ''}
+                                                </td>
+                                                {timelineColumns.map((column, index) => {
+                                                    const isTodayColumn = today >= column.startDate && today <= column.endDate;
+                                                    const dateStyle =ganttViewMode === 'day'? getDayColumnStyle(column.startDate, holidayDateSet): { background: '#fff' };
+                                                    
+                                                    // 일정이 존재하는 오늘 날짜에도 배경을 동일하게 설정하기 위한 변수들
+                                                    const isTodayInMergedCell =todayIndex >= ganttStartIndex && todayIndex < ganttStartIndex + ganttColumnCount;
+                                                    const todayOffsetInMergedCell = todayIndex - ganttStartIndex;
+                                                    const todayLeft = todayOffsetInMergedCell * cellWidth;
+                                                    const todayRight = (todayOffsetInMergedCell + 1) * cellWidth;
+
+                                                    // 간트 바가 시작하는 날짜 칸: 필요한 날짜 칸 수만큼 가로 병합
+                                                    if (showGanttBar && index === ganttStartIndex) {
+                                                        return (
+                                                        <td
+                                                            key={column.key}
+                                                            colSpan={ganttColumnCount}
+                                                            style={{
+                                                                position: 'relative',
+                                                                backgroundColor: '#fff',
+                                                                backgroundOrigin: 'border-box',
+                                                                backgroundClip: 'border-box',
+                                                                backgroundImage: isTodayInMergedCell ? `linear-gradient(to right,transparent ${todayLeft}px,#FFF3CD ${todayLeft}px,#FFF3CD ${todayRight}px,transparent ${todayRight}px)`: undefined,
+                                                            }}
+                                                        >
+                                                        {/* 이미 지난 일정 구간 */}
+                                                        {pastColumnCount > 0 && (
+                                                        <GanttBar
+                                                            color="#9CA3AF"
+                                                            onClick={() => {setDetailTask(linkedTask);}}
+                                                            style={{
+                                                                cursor: 'pointer',
+                                                                left: '2px',
+                                                                width: `${pastColumnCount * cellWidth -2}px`,
+                                                            }}
+                                                        />
+                                                        )}
+
+                                                        {/* 오늘부터 남은 일정 구간 */}
+                                                        {remainingColumnCount > 0 && (
+                                                        <GanttBar
+                                                            color="#3B82F6"
+                                                            onClick={() => {setDetailTask(linkedTask);}}
+                                                            style={{
+                                                                cursor: 'pointer',
+                                                                left: `${pastColumnCount * cellWidth }px`,
+                                                                width: `${remainingColumnCount * cellWidth -2}px`,
+                                                            }}
+                                                        />
+                                                        )}
+                                                        </td>
+                                                        );
+                                                    }
+
+                                                    // 위에서 병합된 셀에 포함되므로 따로 출력하지 않음
+                                                    if (
+                                                        showGanttBar &&
+                                                        index > ganttStartIndex &&
+                                                        index < ganttStartIndex + ganttColumnCount
+                                                    ) {
+                                                        return null;
+                                                    }
+
+                                                    // 간트 기간 밖의 일반 날짜 셀
+                                                    return (
+                                                        <td
+                                                        key={column.key}
+                                                        style={{
+                                                            width: `${cellWidth}px`,
+                                                            background: isTodayColumn ? '#FFF3CD' : dateStyle.background,
+                                                        }}
+                                                        />
+                                                    );
+                                                })}
+                                            </StyledRow>
+                                        );
+                                    })}
+                                </tbody>
+                            </StyledTable>
+                        </div>
+                    </TableWrapper>
+                    {/* 날짜 영역 전용 스크롤바 */}
+                    <DateScrollbar
+                        ref={dateScrollbarRef}
+                        onScroll={handleScroll}
+                        role="region"
+                        aria-label="날짜 영역 가로 스크롤"
+                        tabIndex={0}
+                        style={{
+                            marginLeft: fixedWidth,
+                        }}
+                    >
+                        <div style={{ width: dateWidth, minWidth: minWidth, height: 1 }} />
+                    </DateScrollbar>
+                </TableFrame>
             </Card>
         </Container>
 
